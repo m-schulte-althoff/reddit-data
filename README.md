@@ -1,7 +1,7 @@
 # reddit-data
 
 Pipeline for extracting, filtering, and analysing Reddit comment and submission
-data from the [Arctic Shift](https://github.com/ArcticalShift/arctic-shift)
+data from the [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift)
 archive (torrent bundle) or the
 [Hugging Face mirror](https://huggingface.co/datasets/open-index/arctic).
 
@@ -128,7 +128,8 @@ Edit `src/config.py` to change:
 | `interactions` | Compute monthly bond-vs-identity interaction metrics: unique/repeat/new authors, dyads, thread concentration, and bond/identity indices. |
 | `interactions-finalize-cache` | Finalize interaction outputs from an existing SQLite cache without rebuilding it. |
 | `interaction-outcomes` | Estimate DiD and event-study diagnostics for interaction metrics after the author-history warm-up period. |
-| `support-capacity` | Analyze rolling 12-month helper capacity/concentration, newcomer reply receipt and return, and contributor/helper retention from the interaction cache. |
+| `support-capacity` | Analyze rolling respondent breadth and concentration, newcomer post coverage, and account return from the interaction cache. |
+| `support-dynamics` | Compare event-month responding, entry, submission-cohort breadth and coverage using the existing panel and matching histories. |
 | `community-profiles` | Create explicitly exploratory health-community growth profiles linked to pre-period structure. |
 | `wip` | Run `panel` → `did` → `responsiveness` → `mechanisms` → `ai-mentions` → `content-metrics` → `interactions` and write concise key-result summaries. |
 | `describe` | Descriptive overview of filtered data: post counts, monthly trends, per-subreddit breakdowns (CSV + SVG). |
@@ -251,6 +252,14 @@ contributor return at 1/3/6 months, rolling active/effective helpers, helper
 return, and helper-set overlap. Interaction-outcome reports include
 Benjamini-Hochberg FDR-adjusted p-values within each model family; secondary and
 exploratory outcomes should be interpreted accordingly.
+
+Newcomer coverage is the fraction of posts in an account's first observed
+community month with any recorded comment by the archive endpoint. A month
+without eligible posts has blank coverage. A month with posts and no comments
+has zero coverage. Summaries average eligible months within a community before
+weighting communities equally. The historical helper columns measure observed
+responding on other posters' threads. Adjusted breadth is the inverse sum of
+squared shares of those comments. It cannot measure available effort.
 
 Support-capacity return rates are missing when their follow-up month extends
 beyond the corpus endpoint, and are exported as blank CSV cells. Summaries
@@ -526,22 +535,26 @@ A sidecar `.progress.json` file tracks which input files have been processed.
 On subsequent runs the already-completed files are skipped and new data is
 appended as additional zstd frames.
 
-## Manuscript and helper renewal
+## Manuscript and respondent renewal
 
-The first AIS-style paper draft is in [`manuscript/`](manuscript/README.md).
-The empirical extension reuses the audited thread partitions and tables:
+The [manuscript record](manuscript/README.md) links the [Round 2 paper](manuscript/round-2/paper.pdf),
+[anonymous candidate](manuscript/round-2/anonymous.pdf), archived drafts and
+[analysis record](output/paper-revision/2026-12-17-02/ROUND2_REPLY_FUNCTIONS.md).
+Manuscript and outputs are local and ignored by Git. With verified aggregates
+in output/tables/ (including round2/), build both documents from the root.
 
 ```bash
-uv run python3 main.py support-dynamics
-uv run python3 manuscript/build.py
+uv run --no-sync python3 manuscript/round-2/build.py
+cd manuscript/round-2
+latexmk -xelatex -interaction=nonstopmode -halt-on-error paper.tex anonymous.tex
 ```
 
-`support-dynamics` writes new `output/tables/support-dynamics-*.csv` outputs for
-event-time helper replenishment, newcomer-poster conversion, demand-normalized
-capacity, and descriptive associations. It does not rerun the full rebuild.
-The first event-time scan is substantial; completed worker chunks and matching
-results are cached. The manuscript README documents dates, denominators,
-censoring, reproduction, and the PDF build.
+The optional reconstruction uses the repaired Arctic Shift export, four
+indexed frames, existing activity histories and read-only SQLite databases.
+See manuscript/README.md before processing. The src.reply_functions module
+reconstructs order and exclusions. src.reply_contrasts computes standardized
+comparisons and decomposes coverage changes from aggregate cells. The older
+support-dynamics command can start a large reconstruction on a cache miss.
 
 ## Development checks
 

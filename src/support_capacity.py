@@ -132,7 +132,7 @@ def build_support_capacity_monthly(
                 & (posts["author"].isin(new_authors)),
             ]
             row["newcomer_submissions"] = int(len(newcomer_posts))
-            row["newcomer_reply_rate"] = _share(
+            row["newcomer_reply_rate"] = newcomer_coverage(
                 int((newcomer_posts["num_comments_observed"] > 0).sum()),
                 len(newcomer_posts),
             )
@@ -162,6 +162,11 @@ def _mask_unobserved_returns(monthly: pd.DataFrame, observation_end: str) -> pd.
     return monthly
 
 
+def newcomer_coverage(covered: int, posts: int) -> float:
+    """Only an observed cohort can have zero coverage."""
+    return covered / posts if posts else float("nan")
+
+
 def summarize_support_capacity(monthly: pd.DataFrame) -> pd.DataFrame:
     """Summarize analysis measures by community type and pre/post period."""
     frame = monthly.loc[~monthly["month"].isin(TRANSITION_MONTHS)].copy()
@@ -181,7 +186,11 @@ def summarize_support_capacity(monthly: pd.DataFrame) -> pd.DataFrame:
         *[f"contributor_return_{horizon}m" for horizon in RETENTION_HORIZONS],
         *[f"helper_return_{horizon}m" for horizon in RETENTION_HORIZONS],
     ]
-    return frame.groupby(["community_type", "period"], as_index=False)[value_columns].mean()
+    keys = ["community_type", "period"]
+    summary = frame.groupby(keys)[value_columns].mean()
+    coverage = frame.groupby([*keys, "subreddit"])["newcomer_reply_rate"].mean()
+    summary["newcomer_reply_rate"] = coverage.groupby(level=keys).mean()
+    return summary.reset_index()
 
 
 def run_support_capacity_analysis(
@@ -212,6 +221,7 @@ def run_support_capacity_analysis(
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "sqlite_path": str(resolved_sqlite),
         "window_months": window_months,
+        "coverage": "Mean of community means over months with newcomer submissions",
         "retention_horizons": list(RETENTION_HORIZONS),
         "cutoff_month": BASELINE_CUTOFF,
         "excluded_transition_months": sorted(TRANSITION_MONTHS),
@@ -328,7 +338,9 @@ def _sqlite_subreddit_rows(
             "rolling_top5_helper_share": _top_k_share(dict(rolling_weights), 5),
             "rolling_helper_jaccard": _jaccard(set(rolling_weights), set(previous_helper_weights)),
             "newcomer_submissions": int(post_row.get("newcomer_submissions", 0)),
-            "newcomer_reply_rate": float(post_row.get("newcomer_reply_rate", 0.0)),
+            "newcomer_reply_rate": newcomer_coverage(
+                int(post_row.get("covered", 0)), int(post_row.get("newcomer_submissions", 0)),
+            ),
         }
         for horizon in RETENTION_HORIZONS:
             row[f"newcomer_return_{horizon}m"] = float(
@@ -402,7 +414,7 @@ def _sqlite_newcomer_posts(conn: sqlite3.Connection, subreddit: str) -> dict[str
         SELECT
             s.month,
             COUNT(*) AS newcomer_submissions,
-            CAST(SUM(CASE WHEN p.num_comments_observed > 0 THEN 1 ELSE 0 END) AS REAL) / COUNT(*) AS newcomer_reply_rate
+            SUM(CASE WHEN p.num_comments_observed > 0 THEN 1 ELSE 0 END) AS covered
         FROM submissions s
         JOIN first_months f ON f.author = s.author AND f.first_month = s.month
         LEFT JOIN post_metrics p ON p.submission_id = s.submission_id
@@ -415,9 +427,9 @@ def _sqlite_newcomer_posts(conn: sqlite3.Connection, subreddit: str) -> dict[str
     return {
         str(month): {
             "newcomer_submissions": int(count),
-            "newcomer_reply_rate": float(rate),
+            "covered": int(covered),
         }
-        for month, count, rate in rows
+        for month, count, covered in rows
     }
 
 

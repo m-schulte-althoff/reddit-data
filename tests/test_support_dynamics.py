@@ -117,3 +117,27 @@ def test_demand_requires_twelve_matching_months() -> None:
     assert result.effective_helpers_per_1000_submissions_12m.iloc[:11].isna().all()
     assert result.rolling_submissions_12m.iloc[-1] == 120
     assert result.effective_helpers_per_1000_submissions_12m.iloc[-1] == pytest.approx(100)
+
+
+def test_sensitivity_weights_and_entry() -> None:
+    """A cohort of immediate respondents only still counts toward inclusive entry."""
+    from src.support_dynamics import sensitivity_summary
+
+    frame = pd.DataFrame([
+        dict(subreddit=sub, year=year, month=year + '-' + month, community_type='health',
+             active_helpers=1, rolling_active_helpers=1, rolling_effective_helpers=1,
+             rolling_submissions_12m=1, effective_helpers_per_1000_submissions_12m=1,
+             newcomer_submissions=n, newcomer_reply_rate=rate)
+        for year in ['2023', '2025']
+        for sub, month, n, rate in [('a', '01', 2, 1.), ('a', '12', 2, 1.),
+                                     ('b', '01', 1, 0.), ('b', '12', 0, float('nan'))]])
+    changes = pd.DataFrame(dict(community_type='health', comments_change=[1, 1],
+                                newcomer_reply_rate_change=[0, 0], rolling_effective_helpers_change=[0, 0],
+                                effective_helpers_per_1000_submissions_12m_change=[0, 0]))
+    entry = frame[frame.month.str.endswith('01')].assign(
+        newcomer_posters=1, poster_only_newcomers=[0, 1, 0, 1],
+        poster_to_helper_3m=[float('nan'), 0., float('nan'), 0.])
+    row = sensitivity_summary(frame, changes, entry).iloc[0]
+    assert row.coverage_equal_2023 == .5 and row.coverage_pooled_2023 == .8
+    assert row.inclusive_equal_2023 == .5 and row.poster_only_pooled_2025 == 0
+    assert row.comments_up_coverage_stable_or_up == 2

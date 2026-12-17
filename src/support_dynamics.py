@@ -204,6 +204,59 @@ def build_demand_panel(panel: pd.DataFrame, support: pd.DataFrame,
     return frame
 
 
+def sensitivity_summary(selected: pd.DataFrame, changes: pd.DataFrame,
+                        events: pd.DataFrame) -> pd.DataFrame:
+    """Compare 2023 and 2025 using matched entry cohorts and alternative stock dates."""
+    rows: list[dict[str, Any]] = []
+    for group, delta in changes.groupby('community_type'):
+        grow = delta.comments_change.gt(0)
+        decline = delta.newcomer_reply_rate_change.lt(0)
+        wider = delta.rolling_effective_helpers_change.gt(0)
+        relative = delta.effective_helpers_per_1000_submissions_12m_change.lt(0)
+        if delta.newcomer_reply_rate_change.isna().any():
+            raise ValueError('Need paired annual coverage before counting joint changes')
+        row: dict[str, Any] = {
+            'community_type': group, 'communities': len(delta), 'comments_up': grow.sum(),
+            'coverage_down': decline.sum(), 'comments_up_coverage_down': (grow & decline).sum(),
+            'comments_up_coverage_stable_or_up': (grow & ~decline).sum(),
+            'breadth_up_coverage_down': (wider & decline).sum(),
+            'breadth_up_relative_down': (wider & relative).sum(),
+            'both_up_coverage_down': (grow & wider & decline).sum(),
+            'both_up_coverage_stable_or_up': (grow & wider & ~decline).sum(),
+        }
+        data = selected[selected.community_type.eq(group) & selected.year.isin(['2023', '2025'])]
+        for metric in ('active_helpers', 'rolling_active_helpers', 'rolling_effective_helpers',
+                       'rolling_submissions_12m', 'effective_helpers_per_1000_submissions_12m'):
+            for label, frame in [('annual', data), ('dec', data[data.month.str.endswith('-12')])]:
+                values = frame.groupby(['subreddit', 'year'])[metric].mean().unstack()
+                pct = 100 * (values['2025'] / values['2023'].replace(0, float('nan')) - 1)
+                row[f'{metric}_{label}_median_pct'] = pct.median()
+                row[f'{metric}_{label}_n'] = pct.count()
+        for year, cohort in data.groupby('year'):
+            posts = cohort.newcomer_submissions
+            covered = (posts * cohort.newcomer_reply_rate).round()
+            if not covered.isna().equals(posts.eq(0)):
+                raise ValueError('Check newcomer denominators')
+            row[f'empty_months_{year}'] = posts.eq(0).sum()
+            row[f'coverage_equal_{year}'] = cohort.groupby('subreddit').newcomer_reply_rate.mean().mean()
+            row[f'coverage_pooled_{year}'] = covered.sum() / posts.sum()
+            row[f'posts_{year}'] = posts.sum()
+            row[f'covered_{year}'] = covered.sum()
+            entry = events[events.community_type.eq(group) & events.month.between(year + '-01', year + '-09')]
+            posters = entry.newcomer_posters
+            eligible = entry.poster_only_newcomers
+            if (eligible > posters).any() or not entry.poster_to_helper_3m.isna().equals(eligible.eq(0)):
+                raise ValueError('Check three-month entry denominators')
+            later = (eligible * entry.poster_to_helper_3m).fillna(0).round()
+            immediate = posters - eligible
+            row[f'poster_only_pooled_{year}'] = later.sum() / eligible.sum()
+            for label, counts in [('immediate', immediate), ('inclusive', immediate + later)]:
+                rate = counts / posters.replace(0, float('nan'))
+                row[f'{label}_equal_{year}'] = rate.groupby(entry.subreddit).mean().mean()
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def run_support_dynamics_analysis() -> None:
     """Extend the audited tables with event-time replenishment and demand measures."""
     panel = pd.read_csv(TABLES_DIR / 'community-monthly-panel.csv')
@@ -271,6 +324,8 @@ def run_support_dynamics_analysis() -> None:
         changes[f'{metric}_change_pct'] = 100 * (
             changes[f'{metric}_2025'] / changes[f'{metric}_2023'].replace(0, float('nan')) - 1)
     changes.to_csv(TABLES_DIR / 'support-dynamics-community-changes.csv', index=False)
+    sensitivity_summary(selected, changes, events).to_csv(
+        TABLES_DIR / 'support-dynamics-sensitivity-summary.csv', index=False)
     association_rows = []
     for group, frame in changes.groupby('community_type'):
         for x in ('rolling_effective_helpers_change_pct', 'effective_helpers_per_1000_submissions_12m_change_pct'):

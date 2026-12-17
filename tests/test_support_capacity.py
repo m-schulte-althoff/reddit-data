@@ -48,6 +48,7 @@ def test_support_capacity_tracks_helpers_newcomers_and_returns() -> None:
 
     october = monthly.loc[monthly["month"] == "2022-10"].iloc[0]
     december = monthly.loc[monthly["month"] == "2022-12"].iloc[0]
+    assert monthly.loc[monthly.newcomer_submissions.eq(0), "newcomer_reply_rate"].isna().all()
     assert october["new_contributors"] == 1
     assert october["newcomer_reply_rate"] == pytest.approx(1.0)
     assert october["newcomer_return_3m"] == pytest.approx(0.0)
@@ -120,9 +121,13 @@ def test_support_capacity_summary_omits_transition_month() -> None:
         },
     ])
 
-    summary = summarize_support_capacity(monthly)
-
-    assert summary.loc[summary["period"] == "pre", "active_contributors"].iloc[0] == 2
+    extra = monthly.iloc[[0, 0, 0]].assign(
+        subreddit=["Anxiety", "Asthma", "Asthma"], month=["2022-09", "2022-09", "2022-10"],
+        newcomer_reply_rate=[1.0, 0.0, float("nan")],
+    )
+    summary = summarize_support_capacity(pd.concat([monthly, extra])).set_index("period")
+    assert summary.loc["pre", "active_contributors"] == 2
+    assert summary.loc["pre", "newcomer_reply_rate"] == .5
 
 
 def test_nondefault_window_uses_distinct_output_filenames(tmp_path: Path) -> None:
@@ -188,6 +193,9 @@ def test_support_capacity_streams_sqlite_cache_metrics(tmp_path: Path) -> None:
 
     october = result.monthly.loc[result.monthly["month"] == "2022-10"].iloc[0]
     december = result.monthly.loc[result.monthly["month"] == "2022-12"].iloc[0]
+    exported = pd.read_csv(result.table_paths["monthly"])
+    assert exported.loc[exported.newcomer_submissions.eq(0), "newcomer_reply_rate"].isna().all()
+    assert exported.loc[exported.month.eq("2022-12"), "newcomer_reply_rate"].item() == 0
     assert october["newcomer_reply_rate"] == pytest.approx(1.0)
     assert december["newcomer_reply_rate"] == pytest.approx(0.0)
     assert december["newcomer_return_1m"] == pytest.approx(1.0)
